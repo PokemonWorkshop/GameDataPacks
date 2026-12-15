@@ -1,0 +1,60 @@
+name: Release Data Packs
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build data pack ZIP files
+        shell: bash
+        run: |
+          shopt -s nullglob
+          archive_dir="$RUNNER_TEMP/datapack-zips"
+          mkdir -p "$archive_dir"
+
+          for generation in "Gen "*/; do
+            [[ "$generation" =~ ^Gen\ ([0-9]+)/$ ]] || continue
+            number="${BASH_REMATCH[1]}"
+
+            for pack in "$generation"*/; do
+              pack="${pack%/}"
+              version="${pack##*/}"
+              version="${version,,}"
+              archive="$archive_dir/gen${number}-${version// /-}.zip"
+              git archive --format=zip --output="$archive" "HEAD:$pack"
+            done
+          done
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="datapacks-$GITHUB_RUN_ID"
+          archives=("$RUNNER_TEMP"/datapack-zips/*.zip)
+
+          if is_draft=$(gh release view "$tag" --json isDraft --jq '.isDraft'); then
+            if [[ "$is_draft" == true ]]; then
+              gh release upload "$tag" "${archives[@]}" --clobber
+              gh release edit "$tag" --draft=false
+            fi
+          else
+            gh release create "$tag" "${archives[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "Data Packs #$GITHUB_RUN_NUMBER" \
+              --notes "Data packs built from commit $GITHUB_SHA."
+          fi
